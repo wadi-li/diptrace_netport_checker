@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>DipTrace · NetPort Checker</title>
+<style>
+:root{color-scheme:light;--bg:#eef0f3;--card:#fff;--text:#252a32;--muted:#626c79;--line:#d7dce3;--accent:#285da7}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}main{max-width:1050px;margin:40px auto;padding:0 20px}header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}h1{font-size:27px;margin:0}small,.muted{color:var(--muted)}section{background:var(--card);padding:24px;border:1px solid var(--line);border-radius:14px;margin:20px 0}h2{font-size:18px;margin:0 0 12px}.upload{display:block;padding:24px;border:2px dashed var(--line);border-radius:10px;margin:18px 0}input[type=file]{max-width:100%;margin-top:12px}button{font:inherit;cursor:pointer;border:1px solid var(--line);border-radius:8px;padding:10px 17px;background:white;color:var(--text)}button.primary{background:var(--accent);color:white;border-color:var(--accent)}button:disabled{opacity:.45;cursor:default}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px}.notice{background:#fff6df;border-left:4px solid #bf8a24;padding:15px;border-radius:5px}.error{color:#a41e26;white-space:pre-wrap}.status{font-weight:600;margin:12px 0}.tablewrap{overflow:auto;max-height:460px}table{width:100%;border-collapse:collapse;font-size:14px}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{position:sticky;top:0;background:var(--bg)}code{font-size:13px}label.ack{display:flex;gap:10px;margin-top:18px;align-items:flex-start}.ack input{margin-top:6px}details{margin-top:16px}summary{cursor:pointer;font-weight:600}#results[hidden]{display:none}@media(max-width:600px){main{margin-top:24px}section{padding:17px}h1{font-size:23px}}
+</style></head><body><main>
+<header><h1>DipTrace · NetPort Checker</h1><small>Сборка 1.0.1</small></header>
+<p class="muted">Проверка повторяющихся имён NetPort и исправление XML. Работает локально, без подключения к интернету.</p>
+<section><h2>1. Откройте файл</h2><p>Поддерживаются схемы <b>.dchxml</b> и библиотеки компонентов в формате <b>DipTrace XML</b>. Бинарные <b>.dch</b> и <b>.eli</b> сначала экспортируйте в XML в DipTrace.</p>
+<label class="upload">Выберите XML схемы или библиотеки<br><input id="file" type="file" accept=".dchxml,.elixml,.xml"></label>
+<div id="error" class="error" role="alert"></div><div id="status" class="status" role="status">Файл не выбран.</div>
+<details><summary>Как исправить исходное предупреждение DipTrace</summary><p>Если предупреждение возникает при обновлении из <code>__user_netports.eli</code>, экспортируйте именно эту библиотеку в XML, обработайте здесь и импортируйте исправленный XML обратно в редактор компонентов. Сохраните библиотеку под исходным именем, предварительно сделав резервную копию.</p><p>Обработка одной схемы исправляет её встроенные определения, но не меняет внешнюю библиотеку .eli. Обновлять такую схему из старой библиотеки следует только после проверки соответствия имён.</p></details>
+</section>
+<section id="results" hidden><h2>2. Проверьте изменения</h2>
+<p>Первое определение сохраняет имя. Последующие получают <code>_001</code>, <code>_002</code> и далее. Уже занятые имена пропускаются. Обычные компоненты и повторные размещения одного определения не нумеруются.</p>
+<div class="notice"><b>Имя NetPort влияет на электрическую связь.</b> Переименование разных определений с одним именем может разделить их логическое соединение при пересчёте схемы. Утилита сохраняет существующие NetId, выводы и провода, но это не гарантирует прежнюю связь после обработки в DipTrace. Если разные символы AGND должны оставаться одной цепью, объедините их определения вручную, сохранив имя AGND.</div>
+<p id="summary"></p><div class="tablewrap"><table><thead><tr><th>Определение</th><th>Было</th><th>Стало</th><th>Размещений</th></tr></thead><tbody id="rows"></tbody></table></div>
+<label class="ack"><input id="ack" type="checkbox"><span>Я проверил переименования и учту их влияние на соединение цепей.</span></label>
+<div class="actions"><button id="save" class="primary" disabled>Скачать исправленный XML</button><button id="report">Скачать отчёт CSV</button></div>
+<p class="muted">Исходный файл не перезаписывается. После импорта проверьте соединения и выполните ERC в DipTrace. Открытие в самом DipTrace автоматически не проверяется.</p></section>
+<section><h2>Порядок работы</h2><ol><li>Сохраните резервную копию схемы и библиотеки.</li><li>Откройте XML и изучите таблицу переименований.</li><li>Скачайте исправленную копию и импортируйте её в DipTrace.</li><li>Проверьте связь одноимённых цепей и выполните ERC до обновления платы.</li></ol></section>
+</main><script>
+'use strict';
+const $=id=>document.getElementById(id);
+const child=(e,n)=>Array.from(e.children).find(c=>c.tagName===n);
+const val=(e,n)=>child(e,n)?.textContent??'';
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function parseXML(text){
+ if(/<!DOCTYPE/i.test(text))throw Error('XML с DOCTYPE не поддерживается. Экспортируйте файл средствами DipTrace.');
+ const d=new DOMParser().parseFromString(text,'application/xml');
+ if(d.querySelector('parsererror'))throw Error('Некорректный XML. Бинарные .eli и .dch нужно сначала экспортировать в XML.');
+ if(d.documentElement.getAttribute('Type')?.startsWith('DipTrace-')!==true)throw Error('Это не DipTrace XML: не найден атрибут Type="DipTrace-…".');
+ return d;
+}
+function inspect(text){
+ const doc=parseXML(text), defs=[], styleMap=new Map();
+ const isSchematic=doc.getElementsByTagName('Schematic').length>0;
+ const allParts=Array.from(doc.getElementsByTagName('Part'));
+ const matches=Array.from(text.matchAll(/<Part\b[^>]*>[\s\S]*?<\/Part\s*>/g));
+ if(matches.length!==allParts.length)throw Error('Нестандартная структура Part. Файл не изменён.');
+ const spans=new Map(allParts.map((p,i)=>[p,matches[i]]));
+ for(const component of doc.getElementsByTagName('Component')){
+  const parts=Array.from(component.children).filter(p=>p.tagName==='Part');
+  if(!parts.some(p=>p.getAttribute('PartType')==='Net Port'))continue;
+  const name=val(parts[0],'Name');
+  if(!name||parts.some(p=>p.getAttribute('PartType')!=='Net Port'||val(p,'Name')!==name))throw Error('Неоднородное определение NetPort. Требуется ручная проверка.');
+  const style=component.getAttribute('ComponentStyle');
+  if((isSchematic&&!style)||(style&&styleMap.has(style)))throw Error('Отсутствует или повторяется ComponentStyle в схеме. Файл не изменён.');
+  const def={style:style||('Id='+ (component.getAttribute('Id')??defs.length)),name,parts,instances:[],next:name};defs.push(def);if(style)styleMap.set(style,def);
+ }
+ if(!defs.length)throw Error('В файле не найдены библиотечные определения PartType="Net Port".');
+ for(const p of allParts){
+  if(p.parentElement.tagName!=='Components'||!child(p,'RefDes'))continue;
+  const def=styleMap.get(p.getAttribute('ComponentStyle'));
+  if(!def)continue;
+  if(val(p,'Name')!==def.name)throw Error('Имя размещённого порта '+val(p,'RefDes')+' отличается от определения. Автоматическая обработка остановлена, чтобы не затронуть другую цепь.');
+  def.instances.push(p);
+ }
+ const occupied=new Set(Array.from(doc.getElementsByTagName('Component')).flatMap(c=>Array.from(c.children).filter(p=>p.tagName==='Part').map(p=>val(p,'Name'))));
+ for(const p of allParts){if(child(p,'RefDes'))occupied.add(val(p,'Name'));}
+ const seen=new Set(),groups=new Set(),changes=[],patches=[];
+ function rename(p,tag,oldName,newName){
+  if(!child(p,tag))return;
+  const m=spans.get(p), re=new RegExp('<'+tag+'\\b[^>]*>([\\s\\S]*?)<\\/'+tag+'\\s*>');
+  const local=re.exec(m[0]);if(!local)throw Error('Не найдено поле '+tag+'. Файл не изменён.');
+  const check=new DOMParser().parseFromString('<x>'+local[1]+'</x>','application/xml').documentElement.textContent;
+  if(check!==oldName)throw Error('Неоднозначное поле '+tag+'. Файл не изменён.');
+  const contentStart=local[0].indexOf('>')+1;
+  patches.push({start:m.index+local.index+contentStart,end:m.index+local.index+contentStart+local[1].length,value:esc(newName)});
+ }
+ for(const def of defs){
+  if(!seen.has(def.name)){seen.add(def.name);continue;}
+  groups.add(def.name);let n=1,next;
+  do{next=def.name+'_'+String(n++).padStart(3,'0');}while(occupied.has(next));
+  occupied.add(next);def.next=next;changes.push(def);
+  for(const p of def.parts)rename(p,'Name',def.name,next);
+  for(const p of def.instances){rename(p,'Name',def.name,next);rename(p,'BaseName',val(p,'BaseName'),next);}
+ }
+ let output=text;patches.sort((a,b)=>b.start-a.start);
+ for(let i=0;i<patches.length;i++){const p=patches[i];if(i&&p.end>patches[i-1].start)throw Error('Пересекающиеся правки. Файл не изменён.');output=output.slice(0,p.start)+p.value+output.slice(p.end);}
+ const verified=parseXML(output), names=new Set();
+ for(const c of verified.getElementsByTagName('Component')){
+  const p=child(c,'Part');if(p?.getAttribute('PartType')!=='Net Port')continue;
+  const name=val(p,'Name');if(names.has(name))throw Error('Проверка результата: осталось повторяющееся имя.');names.add(name);
+ }
+ return {output,changes,groups:groups.size,total:defs.length,instances:defs.reduce((n,d)=>n+d.instances.length,0),patches:patches.length};
+}
+let current=null,filename='',loadSerial=0;
+function download(text,name,type){const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);}
+$('file').addEventListener('change',async()=>{
+ const serial=++loadSerial;current=null;$('results').hidden=true;$('error').textContent='';$('ack').checked=false;$('save').disabled=true;
+ const f=$('file').files[0];if(!f){$('status').textContent='Файл не выбран.';return;}filename=f.name;$('status').textContent='Проверка…';
+ try{
+  if(f.size>50*1024*1024)throw Error('Максимальный размер XML — 50 МБ.');
+  const bytes=new Uint8Array(await f.arrayBuffer());if(serial!==loadSerial)return;
+  let text;if(bytes[0]===0xff&&bytes[1]===0xfe)text=new TextDecoder('utf-16le',{fatal:true}).decode(bytes);else if(bytes[0]===0xfe&&bytes[1]===0xff)text=new TextDecoder('utf-16be',{fatal:true}).decode(bytes);else text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
+  // Saved downloads use UTF-8; XML encoding declarations must agree with their bytes.
+  text=text.replace(/(<\?xml\b[^>]*encoding\s*=\s*["'])[^"']+(["'])/i,'$1utf-8$2');
+  current=inspect(text);$('results').hidden=false;
+  $('status').textContent=filename+' · Проверка завершена.';
+  $('summary').textContent='Определений NetPort: '+current.total+'. Размещений: '+current.instances+'. Групп с повторяющимися именами: '+current.groups+'. Переименований: '+current.changes.length+'.';
+  $('rows').replaceChildren();
+  for(const d of current.changes){const tr=document.createElement('tr');for(const s of [d.style,d.name,d.next,String(d.instances.length)]){const td=document.createElement('td');td.textContent=s;tr.append(td);}$('rows').append(tr);}
+  if(!current.changes.length){$('summary').textContent+=' Исправления не требуются.';}
+ }catch(e){current=null;$('status').textContent='Обработка остановлена.';$('error').textContent=e.message;}
+});
+$('ack').addEventListener('change',()=>{$('save').disabled=!current?.changes.length||!$('ack').checked;});
+$('save').addEventListener('click',()=>{if(!current||!$('ack').checked||!current.changes.length)return;const base=filename.replace(/\.[^.]+$/,'');const ext=/\.dchxml$/i.test(filename)?'.dchxml':/\.elixml$/i.test(filename)?'.elixml':'.xml';download(current.output,base+'-netports-fixed'+ext,'application/xml;charset=utf-8');});
+$('report').addEventListener('click',()=>{if(!current)return;const q=s=>'"'+String(s).replace(/"/g,'""')+'"';const rows=[['ComponentStyle','OldName','NewName','Instances','RefDes'],...current.changes.map(d=>[d.style,d.name,d.next,d.instances.length,d.instances.map(p=>val(p,'RefDes')).join(', ')])];download('\ufeff'+rows.map(r=>r.map(q).join(';')).join('\r\n'),filename.replace(/\.[^.]+$/,'')+'-netports-report.csv','text/csv;charset=utf-8');});
+window.NetPortChecker={inspect};
+</script></body></html>
